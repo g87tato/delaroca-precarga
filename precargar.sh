@@ -11,11 +11,18 @@ ACCEPT='text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/w
 CUERPO=$(mktemp)
 PAGINAS=$(mktemp)
 
-urls=$(curl -s "$SITE/sitemap_index.xml" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g' |
-  while read -r sitemap; do curl -s "$sitemap" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g'; done |
-  grep -viE '\.(jpe?g|png|webp|gif)$' | sort -u)
+leer() { curl -s --compressed --max-time 60 --retry 3 --retry-delay 20 --retry-all-errors -A "$UA" "$1"; }
 
-total=$(echo "$urls" | grep -c .)
+# Hasta 3 intentos: a veces el sitemap llega vacío y al poco responde bien.
+for intento in 1 2 3; do
+  urls=$(leer "$SITE/sitemap_index.xml" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g' |
+    while read -r sitemap; do leer "$sitemap" | grep -o '<loc>[^<]*</loc>' | sed 's/<[^>]*>//g'; done |
+    grep -viE '\.(jpe?g|png|webp|gif)$' | sort -u)
+  total=$(echo "$urls" | grep -c .)
+  [ "$total" -gt 0 ] && break
+  echo "Intento $intento: sitemap vacío ($(curl -s -o /dev/null --max-time 60 -A "$UA" -w 'HTTP %{http_code}, %{size_download} bytes' "$SITE/sitemap_index.xml"))"
+  [ "$intento" -lt 3 ] && sleep 120
+done
 echo "URLs en el sitemap: $total"
 [ "$total" -gt 0 ] || { echo "No se pudo leer el sitemap"; exit 1; }
 
